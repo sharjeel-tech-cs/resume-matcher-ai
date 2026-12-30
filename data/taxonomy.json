@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+DEFAULT_TAXONOMY_PATH = Path(__file__).resolve().parents[3] / "data" / "taxonomy.json"
+_BOUNDARY_LEFT = r"(?<![A-Za-z0-9_+.#])"
+_BOUNDARY_RIGHT = r"(?![A-Za-z0-9_+.#])"
+
+
+def load_taxonomy(path: Path = DEFAULT_TAXONOMY_PATH) -> dict[str, list[str]]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("taxonomy.json must be a JSON object mapping canonical skills to alias lists")
+
+    normalized: dict[str, list[str]] = {}
+    for canonical, aliases in raw.items():
+        canon_key = str(canonical).strip().lower()
+        if not canon_key or not isinstance(aliases, list):
+            continue
+        cleaned_aliases = sorted({str(alias).strip().lower() for alias in aliases if str(alias).strip()})
+        if cleaned_aliases:
+            normalized[canon_key] = cleaned_aliases
+    return normalized
+
+
+def extract_skills(
+    text: str,
+    taxonomy: dict[str, list[str]] | None = None,
+) -> dict[str, list[str]]:
+    if not text or not text.strip():
+        return {"canonical_skills": [], "raw_matched_aliases": []}
+
+    tax = taxonomy if taxonomy is not None else load_taxonomy()
+    canonical_hits: set[str] = set()
+    raw_hits: set[str] = set()
+
+    for canonical, aliases in tax.items():
+        for alias in aliases:
+            pattern = re.compile(
+                rf"{_BOUNDARY_LEFT}{re.escape(alias)}{_BOUNDARY_RIGHT}",
+                flags=re.IGNORECASE,
+            )
+            for match in pattern.finditer(text):
+                canonical_hits.add(canonical)
+                raw_hits.add(match.group(0))
+
+    return {
+        "canonical_skills": sorted(canonical_hits),
+        "raw_matched_aliases": sorted(raw_hits),
+    }
+
+
+def taxonomy_stats(taxonomy: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    tax = taxonomy if taxonomy is not None else load_taxonomy()
+    alias_count = sum(len(v) for v in tax.values())
+    return {
+        "canonical_skills_count": len(tax),
+        "total_aliases_count": alias_count,
+    }
